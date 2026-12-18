@@ -105,4 +105,18 @@ mod tests {
             assert!(coeff >= 5 && coeff <= 13);
         }
     }
+
+    #[test]
+    fn test_coefficient_distribution_across_blocks() {
+        let seed = [77u8; 32];
+        let selections = chacha20_select_coefficients(&seed, 20, 5, 13);
+        let mut unique_blocks: Vec<(u32, u32)> = selections.iter().map(|&(r, c, _)| (r, c)).collect();
+        unique_blocks.sort_unstable();
+        unique_blocks.dedup();
+        assert!(
+            unique_blocks.len() >= 15,
+            "Selected coefficients clustered too tightly: {} unique blocks",
+            unique_blocks.len()
+        );
+    }
 }

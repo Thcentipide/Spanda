@@ -87,4 +87,15 @@ mod tests {
             assert!((p1[2] as i16 - p2[2] as i16).abs() <= 1);
         }
     }
+
+    #[test]
+    fn test_color_known_values() {
+        let mut rgb = RgbImage::new(1, 1);
+        rgb.put_pixel(0, 0, image::Rgb([255, 0, 0]));
+        let ycbcr = rgb_to_ycbcr(&DynamicImage::ImageRgb8(rgb));
+
+        assert!((ycbcr.y[0] - 76.245).abs() < 1e-3, "Y = {}", ycbcr.y[0]);
+        assert!((ycbcr.cb[0] - 84.972).abs() < 1e-2, "Cb = {}", ycbcr.cb[0]);
+        assert!((ycbcr.cr[0] - 255.5).abs() < 1e-3, "Cr = {}", ycbcr.cr[0]);
+    }
 }

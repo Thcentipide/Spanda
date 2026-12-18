@@ -29,9 +29,14 @@ Verification requires only the image itself, a single permanent public key ($K_{
   - [Merkle Tree](#merkle-tree)
 - [Security Model](#security-model)
 - [Robustness](#robustness)
+- [Implementation Status & Roadmap](#implementation-status--roadmap)
+  - [Current Progress](#current-progress)
+  - [What Is Remaining](#what-is-remaining)
+  - [Open Calibration & Spec Alignment Items](#open-calibration--spec-alignment-items)
 - [Crate Structure](#crate-structure)
 - [Build and Run](#build-and-run)
 - [Full Specification](#full-specification)
+- [License](#license)
 
 ---
 
@@ -72,7 +77,7 @@ K_master_pub                K_device_pub                     |
 ```
 
 - **K_master_secret / K_master_pub**: A single Ed25519 keypair for the entire system's lifetime. The private key lives exclusively on the key derivation server (HSM or equivalent). The public key is baked into every verifier binary at compile time. Never rotated, never versioned.
-- **K_device_secret / K_device_pub**: Per-device Ed25519 keypairs derived from the master secret via HKDF-SHA256 with a per-device salt (`device_id || nonce`) and info string `"wm-device-key-v1"`. The device receives its secret key and a certificate signed by the master key during provisioning.
+- **K_device_secret / K_device_pub**: Per-device Ed25519 keypairs derived from the master secret via HKDF-SHA256. In the current `wm-keys` implementation, derivation uses `salt = nonce` and `info = "spanda-device-key-v1" || device_id` (an earlier spec draft used `salt = device_id || nonce` and `info = "wm-device-key-v1"`). The device receives its secret key and a certificate signed by the master key during provisioning.
 - **AuthorityCertificate**: Binds a device's public key to an organization name (e.g. "Google", "Apple", "Stability AI"), signed by `K_master_secret`. Contains `device_pub`, `org_name`, `device_id`, `expiry_ms`, `nonce`, and the master signature. Verified against `K_master_pub` by any ledger node or verifier.
 
 > [!IMPORTANT]
@@ -237,7 +242,7 @@ Used when a device wants to prove it embedded a specific image.
 
 ### Layer 4: Authority Extraction
 
-Requires `K_master_secret`. The authority server re-derives the device's private key from the master secret using the `device_id` and `nonce` stored in the certificate, then runs the same extraction as Layer 3.
+Requires `K_master_secret`. The authority server re-derives the device's private key from the master secret using the `device_id` and `nonce` stored in the certificate, then runs the same extraction as Layer 3 using `phash_original` stored in the ledger (or searched across its internal database of embeddings).
 
 Used as the last resort for heavily modified images where ledger lookup fails. The authority server can search its internal database of all embeddings to find the correct original pHash.
 
@@ -315,93 +320,202 @@ The ledger is an append-only binary Merkle tree. Each leaf is `SHA256(CBOR-encod
 
 ---
 
+## Implementation Status & Roadmap
+
+Spanda is being built bottom-up in 6 phases as a 6-crate Cargo workspace (`wm-core`, `wm-keys`, `wm-detect`, `wm-ledger`, `wm-embed`, `wm-verify`). Below is the current state against the active [GitHub repository](https://github.com/Thcentipide/Spanda) and construction plan.
+
+### Current Progress
+
+- **Project Setup & Licensing (Phase 0 — Complete)**
+  - Project renamed from `Setu` to `Spanda` and migrated from the early single-crate prototype (`watermark_system`) to the 6-crate Cargo workspace.
+  - Licensed under **GNU AGPL v3** (`LICENSE`).
+  - Added key governance and legal/court-order operational constraints for `K_master_secret` and Layer 4 extraction.
+- **Phase 1: Core Image Processing (`wm-core`) — Complete**
+  - Implemented `color.rs` (BT.601 RGB ↔ YCbCr), `dft.rs` (2D FFT/IFFT via `rustfft`), `polar.rs` (bilinear Cartesian ↔ Polar DFT mapping with lossless Cartesian spectrum/phase preservation), `radial.rs` (radial profile integration & scaling), `dct.rs` (`dct_8x8`, `idct_8x8`, `dct_2d_32x32`, block helpers, zig-zag table), `phash.rs` (`PHash256` with 32×32 bilinear DCT, MSB-first packing, `hamming_distance`), `qim.rs` (`qim_embed`, `qim_embed_aligned`, `qim_decode_single`, `compute_qim_offset`, `get_perceptual_delta`), `spreading.rs` (HMAC-SHA256 seed/payload + ChaCha20 selection of 20 coefficients across zig-zag band `[5, 13]`), and `tiles.rs` (`TILE_SIZE = 256`, `Grid`, `GridMetadata`, tile Y-channel helpers, PNG `tEXt` chunk and JPEG `COM` marker metadata read/write).
+  - Updated `crates/wm-core/src/bin/test_image.rs` to accept optional `[input_path] [output_path]` CLI arguments (falling back to a generated `512×512` synthetic test image and `std::env::temp_dir()`) and verified all 28 `wm-core` unit tests plus 100.00% unattacked Layer 3 bit recovery (`0/1024` bit errors).
+- **Phase 2: Cryptographic Key Management (`wm-keys`) — Complete**
+  - Implemented `master.rs` (`MasterPrivateKey`, `MasterPublicKey`, `generate_master_keypair`), `device.rs` (`DevicePrivateKey`, `DevicePublicKey`, `derive_device_key`, `derive_device_pub`), `signing.rs` (Ed25519 sign/verify, HMAC-SHA256, HKDF-SHA256), and `certificates.rs` (`AuthorityCertificate`, canonical `to_signing_bytes()`, `generate_device_certificate`, `verify_device_certificate`).
+  - Added unit tests in every module (5 passing) plus `crates/wm-keys/tests/integration_test.rs` validating key provisioning, certificate issuance, pHash signing, decentralized verification, and expiry/tamper rejection.
+- **Phase 3: Layer 1 Radial DFT Statistical Detection (`wm-detect`) — Complete**
+  - Implemented `coarse_hash.rs` (`compute_coarse_hash` using 8×8 grayscale area/cell averaging for deterministic JPEG stability), `projection.rs` (`default_frequency_band`, `generate_reference_vectors`, locally detrended `compute_projections`, overflow-safe log-space `binomial_upper_tail`, and `verify_projections_sign_test` at $p < 10^{-6}$), and `lib.rs` (`Layer1Result`, `verify_layer1`, `verify_layer1_with_config`).
+  - Verified with 8 unit tests and `crates/wm-detect/tests/layer1_detection.rs` (2 integration tests passing across `256×256`, `512×512`, wrong-key rejection, combined Layer 1 + Layer 3 embedding at `44.36 dB` PSNR, and JPEG Q75/Q50 survival).
+
+- **Phase 4: Ledger Server, Client, MIH & Merkle Tree (`wm-ledger`) — Complete**
+  - Implemented `entry.rs` (`LedgerEntry`, canonical `to_signing_bytes()`, `verify_entry_for_acceptance()`, `verify_entry_signatures()`, `LedgerRejection`, `Layer2Result`), `serialize.rs` (CBOR via `ciborium` + JSON + SHA-256 entry hashing + hex/key-file helpers), `merkle.rs` (`MerkleTree`, `MerkleInclusionProof`, `merkle_append`, `merkle_verify`), `mih.rs` (`MihIndex`, `build_mih_index`, `mih_query`, `hamming_ball_32` across 8×32-bit tables at $d \le 40$), `client.rs` (`LedgerClient`, `submit_entry`, `query_by_tile_hashes`), `server.rs` (Axum 0.8 HTTP server with in-memory or JSONL-persisted storage: `GET /health`, `GET /checkpoint`, `POST /entries`, `GET /entries/{index}`, `POST /query`), and the standalone `wm-ledger-server` binary (`--bind`, `--master-pub`, optional `--data-file`).
+  - Verified with 7 unit tests (including `test_mih_10k_recall_38_flips` and Merkle inclusion/tamper checks) and `crates/wm-ledger/tests/server_round_trip.rs` (HTTP submit/query/fuzzy match/entry fetch, forged & expired cert rejection, JSONL reload).
+- **Phase 5: Provisioning & CLI Binaries (`wm-embed` & `wm-verify`) — Complete**
+  - Generated a valid 32-byte development Ed25519 public key at `K_master_pub.const` (its temporary private key was immediately deleted and never committed; replace with an HSM-backed key before production). Both `wm-embed` and `wm-verify` compile it in as `DEFAULT_MASTER_PUB` and allow runtime override via `--master-pub`.
+  - Implemented `wm-keygen` (`init-master`, `provision-device`), `wm-embed` (validation $\ge 256 \times 256$, `pHash_original`, consensus-aligned Layer 1 radial DFT QIM, Layer 3 per-tile DCT QIM, JPEG re-decode before hashing, PNG `tEXt` / JPEG `COM` metadata embedding, `LedgerEntry` signing, HTTP submission + returned `MerkleInclusionProof` verification), and `wm-verify` (Layer 1 `verify_layer1`, Layer 2 Stage 0 metadata fast-path → Stage 1 8px stride 1,024-offset search → Stage 2 opt-in 16px stride × 24-angle rotation fallback, Layer 3 device extraction using `phash_original`, and Layer 4 `extract_watermark_authority` helper matching `wm-keys/src/device.rs`).
+  - Verified with `wm-verify` unit tests, `crates/wm-verify/tests/end_to_end.rs` (PNG Stage 0, Stage 1 stripped, Stage 1 16px crop/translation, Stage 2 90° rotation fallback, Layer 3, Layer 4, and JPEG `COM` end-to-end), and a live CLI smoke test across `wm-keygen`, `wm-ledger-server`, `wm-embed`, and `wm-verify` (`43.08 dB` PSNR, Layer 1 `p=6.55e-12`, Layer 2 `metadata-fast-path`, Layer 3 `256/256` on all 4 tiles).
+
+### What Is Remaining
+
+1. **Phase 6: Workspace Integration, Robustness Benchmarks & Calibration**
+   - Create workspace `tests/integration_tests.rs` (happy path with/without metadata, framing attack rejection, certificate expiry rejection, Layer 3 extraction).
+   - Create workspace `tests/robustness_benchmarks.rs` (JPEG Q100→Q10 decay, 10%/25%/50% crop + 1/3/7/15px translation, 1°/3°/5°/90° rotation fallback, combined JPEG + crop, statistical averaging / erasure / oracle checks).
+   - Run large-scale empirical calibration sweeps across natural and AI-generated images (including improving Layer 1 JPEG Q50 survival at $p < 10^{-6}$ from ~90% to $\ge 99\%$).
+
+### Open Calibration & Spec Alignment Items
+
+- **Layer 3/4 `phash_original` lookup**: `WATERMARK SPEC.md` §8.4 pseudocode re-derives `spreading_seed` from `phash_approx`, which fails via HMAC avalanche if even 1 bit changes post-watermark. `wm-verify::extract_watermark_device` accepts `phash_original: Option<PHash256>` (and the `wm-verify` CLI passes `entry.phash_original` from Layer 2 or `--original-phash`).
+- **HKDF parameter alignment**: `wm-keys/src/device.rs` uses `salt = nonce` and `info = "spanda-device-key-v1" || device_id`, whereas older spec sections write `salt = device_id || nonce` and `info = "wm-device-key-v1"`. Both `wm-keygen` and `wm-verify::extract_watermark_authority` match `wm-keys/src/device.rs`.
+- **Transport TLS (`reqwest`)**: The workspace root configures `reqwest` with `default-features = false, features = ["json"]` for portable plain-HTTP local/dev builds without OpenSSL dependencies. Enable `rustls-tls` (or `native-tls`) for HTTPS production ledger deployments.
+- **Dev master public key (`K_master_pub.const`)**: `K_master_pub.const` holds a valid 32-byte Ed25519 public key (`c95ca146d0abe8db7dd28c8823603c70318d21022f8bf6347354711932f73b0a`) generated solely so `wm-embed` and `wm-verify` build out of the box; its private key was immediately discarded. Replace it with your production HSM-backed master public key before real deployments.
+- **Empirical open parameters & JPEG Q50 calibration**: Current parameters (`default_frequency_band` = `max(24, 12%)..44%`, `M = 100`, alignment `base = 0.24`, `slope = 0.025`, `cap = 0.55`, `delta_dct = 16.0` in `wm-embed` / `24.0` in `test_image.rs`) achieved `41.4–44.4 dB` combined PSNR across smooth and sharp-edged synthetic images, `20/20` clean & Q75 detection (`p < 1e-6`), and `18/20` random keys clearing `p < 1e-6` at Q50 on rich asymmetric synthetic images (vs `5/20` on flat white-noise sinusoids where JPEG Q50 doubles 10–20% block harmonics and halves 40–50% energy). Raising Q50 detection to $\ge 99\%$ at $p < 10^{-6}$ across real photo corpora (plus tuning MIH threshold $d \le 40$) is part of Phase 6.
+- **CBOR vs JSON signature encoding**: `AuthorityCertificate` and `LedgerEntry` serialize 64-byte Ed25519 signatures cleanly across both `ciborium` (CBOR bytes) and `serde_json` (byte arrays) via custom `deserialize_any` visitors.
+
+---
+
 ## Crate Structure
 
 ```
 spanda/
 ├── Cargo.toml                     # workspace root
+├── Cargo.lock
+├── LICENSE                        # GNU AGPL v3.0
 ├── crates/
-│   ├── wm-core/                   # Image processing primitives
+│   ├── wm-core/                   # [Implemented] Image processing & Layer 3 DSP primitives
 │   │   └── src/
 │   │       ├── lib.rs             # Re-exports
 │   │       ├── color.rs           # RGB <-> YCbCr conversion
-│   │       ├── phash.rs           # 256-bit perceptual hash
+│   │       ├── phash.rs           # 256-bit perceptual hash + hamming_distance
 │   │       ├── dft.rs             # 2D FFT/IFFT (rustfft)
-│   │       ├── polar.rs           # Cartesian <-> Polar mapping
+│   │       ├── polar.rs           # Bilinear Cartesian <-> Polar mapping + phase preservation
 │   │       ├── radial.rs          # Radial profile integration & reconstruction
-│   │       ├── qim.rs             # QIM embed/decode with offset
-│   │       ├── tiles.rs           # Grid calculation, tile extraction
-│   │       ├── spreading.rs       # Spreading sequence via ChaCha20
-│   │       └── dct.rs             # 8x8 block DCT/IDCT
-│   ├── wm-keys/                   # Cryptographic key management
+│   │       ├── qim.rs             # QIM embed/decode, aligned embed, offset, perceptual delta
+│   │       ├── tiles.rs           # Grid calculation, tile extraction, PNG tEXt & JPEG COM metadata
+│   │       ├── spreading.rs       # Spreading seed/payload + ChaCha20 selection
+│   │       ├── dct.rs             # 8x8 & 32x32 block DCT/IDCT, zig-zag table
+│   │       └── bin/
+│   │           └── test_image.rs  # Prototype Layer 1 + Layer 3 DSP test runner
+│   ├── wm-keys/                   # [Implemented] Cryptographic key management
+│   │   ├── src/
+│   │   │   ├── lib.rs
+│   │   │   ├── master.rs          # MasterPrivateKey, MasterPublicKey
+│   │   │   ├── device.rs          # HKDF device key derivation
+│   │   │   ├── certificates.rs    # AuthorityCertificate generation & verification
+│   │   │   └── signing.rs         # Ed25519 sign/verify, HMAC-SHA256, HKDF
+│   │   └── tests/
+│   │       └── integration_test.rs # Provisioning, signing & tamper tests
+│   ├── wm-detect/                 # [Implemented] Layer 1 detection
+│   │   ├── src/
+│   │   │   ├── lib.rs             # verify_layer1(), Layer1Result
+│   │   │   ├── coarse_hash.rs     # 8x8 grayscale cell-averaged -> 64-bit hash
+│   │   │   └── projection.rs      # Reference vectors, detrended projections, sign test
+│   │   └── tests/
+│   │       └── layer1_detection.rs # End-to-end L1 + L3 + JPEG survival tests
+│   ├── wm-ledger/                 # [Implemented — Phase 4] Ledger server, client, MIH & Merkle tree
+│   │   ├── src/
+│   │   │   ├── lib.rs             # Re-exports
+│   │   │   ├── entry.rs           # LedgerEntry, canonical signing bytes, acceptance/signature checks
+│   │   │   ├── serialize.rs       # CBOR (ciborium), JSON, SHA-256 hash, hex/key loaders
+│   │   │   ├── merkle.rs          # Append-only binary Merkle tree & inclusion proofs
+│   │   │   ├── mih.rs             # 8×32-bit Multi-Index Hashing index (d <= 40)
+│   │   │   ├── client.rs          # HTTP LedgerClient (submit_entry, query_by_tile_hashes)
+│   │   │   ├── server.rs          # Axum 0.8 HTTP ledger server (in-memory or JSONL)
+│   │   │   └── bin/
+│   │   │       └── wm-ledger-server.rs # Local/standalone ledger HTTP server binary
+│   │   └── tests/
+│   │       └── server_round_trip.rs # HTTP round-trip, fuzzy query, reject & persistence tests
+│   ├── wm-embed/                  # [Implemented — Phase 5] Provisioning & CLI embedding
 │   │   └── src/
-│   │       ├── lib.rs
-│   │       ├── master.rs          # MasterPrivateKey, MasterPublicKey
-│   │       ├── device.rs          # HKDF device key derivation
-│   │       ├── certificates.rs    # AuthorityCertificate generation & verification
-│   │       └── signing.rs         # Ed25519 sign/verify, HMAC-SHA256, HKDF
-│   ├── wm-detect/                 # Layer 1 detection
-│   │   └── src/
-│   │       ├── lib.rs             # verify_layer1()
-│   │       ├── coarse_hash.rs     # 8x8 grayscale -> 64-bit hash
-│   │       └── projection.rs      # Reference vectors, projections, sign test
-│   ├── wm-ledger/                 # Ledger client & MIH indexing
-│   │   └── src/
-│   │       ├── lib.rs
-│   │       ├── entry.rs           # LedgerEntry, to_signing_bytes()
-│   │       ├── mih.rs             # Multi-Index Hashing
-│   │       ├── merkle.rs          # Merkle tree & inclusion proofs
-│   │       ├── client.rs          # HTTP ledger client
-│   │       └── serialize.rs       # CBOR/JSON serialization
-│   ├── wm-embed/                  # CLI embedding binary
-│   │   └── src/main.rs
-│   └── wm-verify/                 # CLI verification binary
-│       └── src/main.rs
-├── tests/
+│   │       ├── lib.rs             # embed_watermark_pixels, embed_and_sign, DeviceCredentials
+│   │       ├── main.rs            # wm-embed CLI binary
+│   │       └── bin/
+│   │           └── wm-keygen.rs   # init-master & provision-device key utility
+│   └── wm-verify/                 # [Implemented — Phase 5] CLI verification & Layers 1–4
+│       ├── src/
+│       │   ├── lib.rs             # Stage 0/1/2 verify_layer2, Layer 3 & Layer 4 helpers
+│       │   └── main.rs            # wm-verify CLI binary
+│       └── tests/
+│           └── end_to_end.rs      # Full 6-crate PNG + JPEG + crop + rotate90 + L3/L4 test
+├── tests/                         # [Planned — Phase 6] Workspace integration & benchmarks
 │   ├── integration_tests.rs       # End-to-end embed -> verify
 │   └── robustness_benchmarks.rs   # JPEG, crop, rotation sweeps
-└── K_master_pub.const             # Compile-time public key (32 bytes, hex)
+└── K_master_pub.const             # [Dev key — Phase 5] Compile-time Ed25519 public key (32 bytes)
 ```
 
 ### Key Dependencies
 
-| Crate | Dependencies |
-|---|---|
-| `wm-core` | `rustfft`, `image`, `rand`, `rand_chacha` |
-| `wm-keys` | `ed25519-dalek`, `hkdf`, `hmac`, `sha2`, `rand` |
-| `wm-detect` | `wm-core`, `wm-keys` |
-| `wm-ledger` | `wm-core`, `wm-keys`, `serde`, `serde_json`, `serde_cbor`, `reqwest`, `tokio` |
-| `wm-embed` | `wm-core`, `wm-keys`, `wm-ledger`, `clap`, `image`, `tokio` |
-| `wm-verify` | `wm-core`, `wm-keys`, `wm-detect`, `wm-ledger`, `clap`, `image`, `tokio` |
+| Crate | Current `Cargo.toml` Dependencies | Planned Additional Dependencies |
+|---|---|---|
+| `wm-core` | `image`, `rustfft`, `num-complex`, `serde`, `serde_json`, `rand`, `rand_chacha`, `hmac`, `sha2` | — |
+| `wm-keys` | `ed25519-dalek`, `hkdf`, `hmac`, `sha2`, `rand`, `serde`, `serde_json` | — |
+| `wm-detect` | `wm-core`, `wm-keys`, `image`, `rand`, `rand_chacha` | — |
+| `wm-ledger` | `wm-core`, `wm-keys`, `serde`, `serde_json`, `ciborium`, `sha2`, `reqwest` (plain HTTP; enable `rustls-tls` for HTTPS), `axum`, `clap`, `tokio`, `thiserror` | — |
+| `wm-embed` | `wm-core`, `wm-keys`, `wm-detect`, `wm-ledger`, `image`, `clap`, `tokio`, `serde`, `serde_json`, `rand`, `thiserror` | — |
+| `wm-verify` | `wm-core`, `wm-keys`, `wm-detect`, `wm-ledger`, `image`, `clap`, `tokio`, `serde_json` | — |
 
 ---
 
 ## Build and Run
 
-```bash
-cargo build --release
+### Run Tests (Phases 1–5)
 
-# Embed a watermark
-cargo run --release --bin wm-embed -- \
+```bash
+# Run all unit and integration tests across all 6 crates
+cargo test --workspace
+
+# Run Layer 1 presence detection & JPEG survival integration tests
+cargo test -p wm-detect
+
+# Run ledger HTTP server round-trip & MIH/Merkle tests
+cargo test -p wm-ledger
+
+# Run full 6-crate end-to-end verification (PNG, crop, rotate90, Layer 3/4, JPEG)
+cargo test --release -p wm-verify --test end_to_end
+
+# Run the prototype DSP pipeline test binary (optional: [input_path] [output_path])
+cargo run --release -p wm-core --bin test_image
+```
+
+### CLI Workflow (Local Dev Ledger + Provisioning + Embed + Verify)
+
+```bash
+cargo build --release --bins
+
+# 1. Generate a master keypair (keep master.key offline / never commit it)
+cargo run --release -p wm-embed --bin wm-keygen -- init-master \
+  --priv-out /path/to/master.key \
+  --pub-out /path/to/master.pub
+
+# 2. Provision a device credentials JSON file
+cargo run --release -p wm-embed --bin wm-keygen -- provision-device \
+  --master-priv /path/to/master.key \
+  --org "Example Org" \
+  --device-id "dev-01" \
+  --out /path/to/device.json
+
+# 3. Start the local HTTP ledger server (optional: --data-file ledger.jsonl for persistence)
+cargo run --release -p wm-ledger --bin wm-ledger-server -- \
+  --bind 127.0.0.1:8080 \
+  --master-pub /path/to/master.pub \
+  --data-file ledger.jsonl
+
+# 4. Embed a watermark and register it with the ledger
+cargo run --release -p wm-embed --bin wm-embed -- \
   --input image.png \
   --output watermarked.png \
-  --key device_credentials.bin \
-  --ledger-url http://ledger.example.com
+  --key /path/to/device.json \
+  --ledger-url http://127.0.0.1:8080 \
+  --master-pub /path/to/master.pub
 
-# Verify an image
-cargo run --release --bin wm-verify -- \
-  --input suspect.png \
-  --ledger-url http://ledger.example.com
+# 5. Verify an image (add --rotation for Stage 2, --device-key for Layer 3)
+cargo run --release -p wm-verify --bin wm-verify -- \
+  --input watermarked.png \
+  --ledger-url http://127.0.0.1:8080 \
+  --master-pub /path/to/master.pub \
+  --device-key /path/to/device.json
 ```
 
 ---
 
 ## Full Specification
 
-The complete technical specification with all mathematical formulas, data structures, function signatures, and algorithmic pseudocode is in [WATERMARK SPEC.md](WATERMARK%20SPEC.md). That document is the authoritative source of truth for the system and contains sufficient detail for an implementor to build the entire codebase from it alone.
+The complete technical specification with mathematical formulas, data structures, function signatures, and algorithmic pseudocode is in [WATERMARK SPEC.md](WATERMARK%20SPEC.md), alongside the phased construction guide in [blueprint.md](blueprint.md) and checklist in [task.md](task.md).
 
 ---
 
 ## License
 
-TBD
+Licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE).

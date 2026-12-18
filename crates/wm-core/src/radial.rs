@@ -53,22 +53,20 @@ mod tests {
 
     #[test]
     fn test_radial_profile_and_reconstruction() {
-        let mut polar = PolarDftImage {
-            width: 16,
-            height: 16,
-            radial_bins: 5,
-            angular_bins: 4,
-            magnitude: vec![
+        let mut polar = PolarDftImage::from_polar(
+            16,
+            16,
+            5,
+            4,
+            vec![
                 1.0, 2.0, 3.0, 4.0, // r = 0
                 2.0, 2.0, 2.0, 2.0, // r = 1
                 0.0, 0.0, 0.0, 0.0, // r = 2
                 4.0, 8.0, 12.0, 16.0, // r = 3
                 5.0, 5.0, 5.0, 5.0, // r = 4
             ],
-            phase: vec![0.0; 20],
-            cb: vec![],
-            cr: vec![],
-        };
+            vec![0.0; 20],
+        );
 
         let old_profile = compute_radial_profile(&polar);
         assert_eq!(old_profile.values[0], 2.5); // (1+2+3+4)/4
@@ -76,6 +74,11 @@ mod tests {
         assert_eq!(old_profile.values[2], 0.0); // 0.0
         assert_eq!(old_profile.values[3], 10.0); // (4+8+12+16)/4
         assert_eq!(old_profile.values[4], 5.0); // 5.0
+
+        // Identity reconstruction must leave polar magnitudes untouched
+        let original_mag = polar.magnitude.clone();
+        reconstruct_polar_magnitude(&mut polar, &old_profile, &old_profile);
+        assert_eq!(polar.magnitude, original_mag);
 
         let mut new_profile = old_profile.clone();
         new_profile.values[0] = 5.0; // Double the magnitude

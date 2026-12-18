@@ -11,3 +11,9 @@ wm-ledger = { path = "../wm-ledger" }
 image = { workspace = true }
 clap = { workspace = true }
 tokio = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+wm-embed = { path = "../wm-embed" }
+rand = { workspace = true }
+rand_chacha = { workspace = true }

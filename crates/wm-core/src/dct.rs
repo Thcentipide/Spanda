@@ -171,4 +171,47 @@ mod tests {
         assert_eq!(zigzag_to_rowcol(2), (1, 0));
         assert_eq!(zigzag_to_rowcol(63), (7, 7));
     }
+
+    #[test]
+    fn test_dct_8x8_constant_block() {
+        let val = 128.0;
+        let block = [[val; 8]; 8];
+        let coeffs = dct_8x8(&block);
+
+        // Orthonormal 8x8 DCT of a constant c places 8*c at DC (0,0) and 0 elsewhere.
+        assert!((coeffs[0][0] - 8.0 * val).abs() < 1e-9);
+        for u in 0..8 {
+            for v in 0..8 {
+                if u == 0 && v == 0 {
+                    continue;
+                }
+                assert!(coeffs[u][v].abs() < 1e-9, "Non-zero AC at ({}, {}): {}", u, v, coeffs[u][v]);
+            }
+        }
+    }
+
+    #[test]
+    fn test_dct_2d_32x32_constant_and_tile_block_rw() {
+        let c = 42.0;
+        let matrix = [[c; 32]; 32];
+        let dct = dct_2d_32x32(&matrix);
+        // Orthonormal 32x32 scaling in dct_2d_32x32: 0.25 * (1/sqrt(2))^2 * 1024 * c = 128 * c?
+        // Note dct_2d_32x32 uses factor 0.25 (same convention as 8x8), so DC = 0.25 * 0.5 * 1024 * c = 128 * c,
+        // while all AC coefficients must vanish.
+        assert!((dct[0][0] - 128.0 * c).abs() < 1e-6);
+        for u in 0..32 {
+            for v in 0..32 {
+                if u == 0 && v == 0 {
+                    continue;
+                }
+                assert!(dct[u][v].abs() < 1e-6, "Non-zero AC at ({}, {}): {}", u, v, dct[u][v]);
+            }
+        }
+
+        let mut tile = vec![0.0; 256 * 256];
+        let block = [[99.0; 8]; 8];
+        write_8x8_block(&mut tile, 3, 5, &block);
+        let read_back = extract_8x8_block(&tile, 3, 5);
+        assert_eq!(read_back, block);
+    }
 }

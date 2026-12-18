@@ -116,4 +116,51 @@ mod tests {
         let distance = hamming_distance(&hash_orig, &hash_noisy);
         assert!(distance < 20, "Hamming distance was {}", distance);
     }
+
+    #[test]
+    fn test_phash_jpeg_q75_stability() {
+        let mut rgb = RgbImage::new(256, 256);
+        for (x, y, pixel) in rgb.enumerate_pixels_mut() {
+            let xf = x as f64 / 256.0;
+            let yf = y as f64 / 256.0;
+            let r = (128.0 + 80.0 * (xf * 6.283 * 2.0).sin() * (yf * 6.283 * 3.0).cos()).clamp(0.0, 255.0) as u8;
+            let g = (128.0 + 70.0 * ((xf + yf) * 6.283 * 5.0).cos()).clamp(0.0, 255.0) as u8;
+            let b = (128.0 + 60.0 * (xf * 6.283 * 7.0).sin()).clamp(0.0, 255.0) as u8;
+            *pixel = image::Rgb([r, g, b]);
+        }
+        let original = DynamicImage::ImageRgb8(rgb);
+        let hash_orig = compute_phash256(&original);
+
+        let mut jpeg_bytes = Vec::new();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg_bytes, 75);
+        encoder.encode_image(&original).unwrap();
+        let compressed = image::load_from_memory_with_format(&jpeg_bytes, image::ImageFormat::Jpeg).unwrap();
+        let hash_jpeg = compute_phash256(&compressed);
+
+        let distance = hamming_distance(&hash_orig, &hash_jpeg);
+        assert!(distance < 20, "JPEG Q75 Hamming distance too high: {}", distance);
+    }
+
+    #[test]
+    fn test_phash_different_images() {
+        let mut rgb1 = RgbImage::new(256, 256);
+        let mut rgb2 = RgbImage::new(256, 256);
+        for (x, y, pixel) in rgb1.enumerate_pixels_mut() {
+            let xf = x as f64 / 256.0;
+            let yf = y as f64 / 256.0;
+            let v = (128.0 + 100.0 * (xf * 12.0).sin() * (yf * 8.0).cos()).clamp(0.0, 255.0) as u8;
+            *pixel = image::Rgb([v, v, v]);
+        }
+        for (x, y, pixel) in rgb2.enumerate_pixels_mut() {
+            let xf = x as f64 / 256.0;
+            let yf = y as f64 / 256.0;
+            let v = (128.0 + 100.0 * ((xf - yf) * 19.0).cos() + 25.0 * (yf * 29.0).sin()).clamp(0.0, 255.0) as u8;
+            *pixel = image::Rgb([v, 255 - v, v / 2]);
+        }
+
+        let h1 = compute_phash256(&DynamicImage::ImageRgb8(rgb1));
+        let h2 = compute_phash256(&DynamicImage::ImageRgb8(rgb2));
+        let distance = hamming_distance(&h1, &h2);
+        assert!(distance > 80, "Different images had unexpectedly close pHash: {}", distance);
+    }
 }

@@ -112,13 +112,12 @@ mod tests {
 
     #[test]
     fn test_dft_idft_round_trip() {
-        let w = 16;
-        let h = 16;
+        let w = 128;
+        let h = 128;
         let size = w * h;
         
         let mut y = Vec::with_capacity(size);
         for i in 0..size {
-            // Generate some wave-like pattern
             let val = ((i as f64 * 0.1).sin() + (i as f64 * 0.25).cos()) * 100.0 + 128.0;
             y.push(val);
         }
@@ -145,5 +144,32 @@ mod tests {
             let diff = (original.y[i] - reconstructed.y[i]).abs();
             assert!(diff < 1e-9, "Mismatch at index {}, original={}, reconstructed={}, diff={}", i, original.y[i], reconstructed.y[i], diff);
         }
+    }
+
+    #[test]
+    fn test_dft_parsevals_theorem() {
+        let w = 64;
+        let h = 64;
+        let size = w * h;
+        let mut y = Vec::with_capacity(size);
+        for r in 0..h {
+            for c in 0..w {
+                y.push(128.0 + 50.0 * (r as f64 * 0.2).sin() + 30.0 * (c as f64 * 0.35).cos());
+            }
+        }
+        let img = YCbCrImage {
+            width: w as u32,
+            height: h as u32,
+            y: y.clone(),
+            cb: vec![128.0; size],
+            cr: vec![128.0; size],
+        };
+        let dft = compute_2d_dft(&img);
+
+        let spatial_energy: f64 = y.iter().map(|v| v * v).sum();
+        let freq_energy: f64 = dft.data.iter().map(|c| c.norm_sqr()).sum();
+        let expected = (size as f64) * spatial_energy;
+        let rel_err = (freq_energy - expected).abs() / expected;
+        assert!(rel_err < 1e-10, "Parseval relative error too large: {}", rel_err);
     }
 }
