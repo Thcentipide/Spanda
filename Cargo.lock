@@ -1776,6 +1776,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "spanda-tests"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "rand 0.8.6",
+ "rand_chacha 0.3.1",
+ "tokio",
+ "wm-core",
+ "wm-detect",
+ "wm-embed",
+ "wm-keys",
+ "wm-ledger",
+ "wm-verify",
+]
+
+[[package]]
 name = "spki"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

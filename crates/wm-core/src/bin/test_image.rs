@@ -187,9 +187,11 @@ fn main() {
     let f_high = (bins * 44 / 100).max(f_low + 85).min(bins.saturating_sub(5));
     let band_len = f_high - f_low + 1;
 
-    // Generate public reference directions matching Layer 1 detector
+    // Generate public reference directions matching Layer 1 detector (M=200 matched-filter)
+    let num_proj: u32 = 200;
+    let sqrt_m = (num_proj as f64).sqrt();
     let mut consensus = vec![0.0f64; band_len];
-    for j in 0..100u32 {
+    for j in 0..num_proj {
         let mut seed_data = Vec::with_capacity(12);
         seed_data.extend_from_slice(&coarse_hash.to_le_bytes());
         seed_data.extend_from_slice(&j.to_le_bytes());
@@ -206,7 +208,7 @@ fn main() {
         let bit = (payload[bit_idx / 8] >> (7 - (bit_idx % 8))) & 1;
         let delta = (old_profile.values[f] * 0.10).max(get_perceptual_delta(f as u32));
         let offset = compute_qim_offset(&k_master_pub, coarse_hash, f as u32, delta);
-        let shift = old_profile.values[f] * (0.24 + 0.025 * consensus[idx].abs()).min(0.55);
+        let shift = old_profile.values[f] * (0.50 * consensus[idx].abs() / sqrt_m).min(0.75);
         new_profile.values[f] =
             qim_embed_aligned(old_profile.values[f], bit, delta, offset, consensus[idx], shift)
                 .max(0.0);

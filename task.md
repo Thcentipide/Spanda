@@ -35,10 +35,10 @@ This blueprint outlines the step-by-step task checklist, architectural guide, an
   - `[x]` Implement `wm-embed` embedding tool (plus `wm-keygen` provisioning utility and dev `K_master_pub.const`)
   - `[x]` Implement `wm-verify` verification tool (including Layer 3 device extraction and Layer 4 authority helper)
   - `[x]` Integrate metadata-guided fast-path search layer (looks at image metadata to find tile locations and query the ledger/watermark entry), falling back if the entry is missing or the tile location in metadata doesn't exist to the search pattern of 8px usual stride or 16px stride with rotations ("turns") to look for tiles
-- `[ ]` **Phase 6: Integration Testing & Benchmarking**
-  - `[ ]` Run end-to-end integration tests (Embed $\to$ Detect $\to$ Query Ledger)
-  - `[ ]` Run robustness benchmark sweeps (JPEG compression, crop, rotation)
-  - `[ ]` Execute security attack simulations (framing, erasure, oracle attacks)
+- `[x]` **Phase 6: Integration Testing & Benchmarking**
+  - `[x]` Run end-to-end integration tests (`tests/integration_tests.rs`: 1024×1024 Embed → Detect → Query Ledger → L3/L4, metadata stripping)
+  - `[x]` Run robustness benchmark sweeps (`tests/robustness_benchmarks.rs`: JPEG Q100→Q10, crop/translation, rotation, combined attacks)
+  - `[x]` Execute security attack simulations (framing, org tampering, key mismatch, invalid signature, expiry, statistical averaging & oracle checks)
 
 ---
 

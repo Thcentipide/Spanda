@@ -27,3 +27,34 @@ ciborium = "0.2.2"
 reqwest = { version = "0.12.9", default-features = false, features = ["json"] }
 axum = "0.8.4"
 thiserror = "2.0.18"
+
+[package]
+name = "spanda-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+autolib = false
+autobins = false
+autoexamples = false
+autobenches = false
+autotests = false
+
+[[test]]
+name = "integration_tests"
+path = "tests/integration_tests.rs"
+
+[[test]]
+name = "robustness_benchmarks"
+path = "tests/robustness_benchmarks.rs"
+
+[dev-dependencies]
+wm-core = { path = "crates/wm-core" }
+wm-keys = { path = "crates/wm-keys" }
+wm-detect = { path = "crates/wm-detect" }
+wm-ledger = { path = "crates/wm-ledger" }
+wm-embed = { path = "crates/wm-embed" }
+wm-verify = { path = "crates/wm-verify" }
+image = { workspace = true }
+rand = { workspace = true }
+rand_chacha = { workspace = true }
+tokio = { workspace = true }

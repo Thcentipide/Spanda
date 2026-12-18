@@ -4,7 +4,8 @@ use wm_core::RadialProfile;
 use wm_keys::hmac_sha256;
 
 /// Default number of pseudorandom projection reference vectors for Layer 1 detection.
-pub const DEFAULT_NUM_PROJECTIONS: usize = 100;
+/// Calibrated in Phase 6 with matched-filter consensus allocation (`31/32` Q50 survival at `p < 1e-6`, `0/32` false positives).
+pub const DEFAULT_NUM_PROJECTIONS: usize = 200;
 
 /// Maximum upper-tail p-value threshold required to report a Layer 1 detection.
 pub const DETECTION_P_THRESHOLD: f64 = 1e-6;
