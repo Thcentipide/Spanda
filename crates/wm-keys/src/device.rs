@@ -14,14 +14,14 @@ pub struct DevicePublicKey(pub [u8; 32]);
 /// Derives a device private key from the master secret, device ID, and a 32-byte nonce.
 /// Uses HKDF-SHA256 with:
 /// - Salt: `nonce`
-/// - Info: `"spanda-device-key-v1" || device_id`
+/// - Info: `"aluvex-device-key-v1" || device_id`
 pub fn derive_device_key(
     k_master_secret: &MasterPrivateKey,
     device_id: &[u8],
     nonce: &[u8; 32],
 ) -> DevicePrivateKey {
     let mut info = Vec::with_capacity(20 + device_id.len());
-    info.extend_from_slice(b"spanda-device-key-v1");
+    info.extend_from_slice(b"aluvex-device-key-v1");
     info.extend_from_slice(device_id);
 
     let key_bytes = hkdf_sha256(&k_master_secret.0, nonce, &info, 32);

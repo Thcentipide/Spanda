@@ -29,7 +29,7 @@ async fn start_test_server(state: LedgerState) -> String {
 #[tokio::test]
 async fn test_ledger_server_submit_query_reject_and_persistence() {
     let (master_priv, master_pub) = generate_master_keypair();
-    let data_file = std::env::temp_dir().join(format!("spanda_ledger_test_{}.jsonl", now_ms()));
+    let data_file = std::env::temp_dir().join(format!("aluvex_ledger_test_{}.jsonl", now_ms()));
     let _ = std::fs::remove_file(&data_file);
 
     let state = LedgerState::with_persistence(master_pub.0, data_file.clone()).unwrap();
@@ -48,7 +48,7 @@ async fn test_ledger_server_submit_query_reject_and_persistence() {
     let cert = generate_device_certificate(
         &master_priv,
         &dev_pub,
-        "Spanda Test Org",
+        "Aluvex Test Org",
         device_id,
         ts + 3_600_000,
         &nonce,
@@ -114,7 +114,7 @@ async fn test_ledger_server_submit_query_reject_and_persistence() {
     let exp_cert = generate_device_certificate(
         &master_priv,
         &dev_pub,
-        "Spanda Test Org",
+        "Aluvex Test Org",
         device_id,
         ts.saturating_sub(10_000),
         &nonce,

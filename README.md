@@ -1,4 +1,4 @@
-# Spanda — AI Image Watermarking System
+# Aluvex — AI Image Watermarking System
 
 An open-source Rust system for embedding cryptographically verifiable watermarks into AI-generated images. The watermark is a permanent, measurable modification to the frequency-domain content of the image — not metadata, not steganographic bit-flipping, not an invisible overlay.
 
@@ -77,7 +77,7 @@ K_master_pub                K_device_pub                     |
 ```
 
 - **K_master_secret / K_master_pub**: A single Ed25519 keypair for the entire system's lifetime. The private key lives exclusively on the key derivation server (HSM or equivalent). The public key is baked into every verifier binary at compile time. Never rotated, never versioned.
-- **K_device_secret / K_device_pub**: Per-device Ed25519 keypairs derived from the master secret via HKDF-SHA256. In the current `wm-keys` implementation, derivation uses `salt = nonce` and `info = "spanda-device-key-v1" || device_id` (an earlier spec draft used `salt = device_id || nonce` and `info = "wm-device-key-v1"`). The device receives its secret key and a certificate signed by the master key during provisioning.
+- **K_device_secret / K_device_pub**: Per-device Ed25519 keypairs derived from the master secret via HKDF-SHA256. In the current `wm-keys` implementation, derivation uses `salt = nonce` and `info = "aluvex-device-key-v1" || device_id` (an earlier spec draft used `salt = device_id || nonce` and `info = "wm-device-key-v1"`). The device receives its secret key and a certificate signed by the master key during provisioning.
 - **AuthorityCertificate**: Binds a device's public key to an organization name (e.g. "Google", "Apple", "Stability AI"), signed by `K_master_secret`. Contains `device_pub`, `org_name`, `device_id`, `expiry_ms`, `nonce`, and the master signature. Verified against `K_master_pub` by any ledger node or verifier.
 
 > [!IMPORTANT]
@@ -322,12 +322,12 @@ The ledger is an append-only binary Merkle tree. Each leaf is `SHA256(CBOR-encod
 
 ## Implementation Status & Roadmap
 
-Spanda is being built bottom-up in 6 phases as a 6-crate Cargo workspace (`wm-core`, `wm-keys`, `wm-detect`, `wm-ledger`, `wm-embed`, `wm-verify`). Below is the current state against the active [GitHub repository](https://github.com/Thcentipide/Spanda) and construction plan.
+Aluvex is being built bottom-up in 6 phases as a 6-crate Cargo workspace (`wm-core`, `wm-keys`, `wm-detect`, `wm-ledger`, `wm-embed`, `wm-verify`). Below is the current state against the active [GitHub repository](https://github.com/Thcentipide/Spanda) (previously named `Spanda` / `Setu`) and construction plan.
 
 ### Current Progress
 
 - **Project Setup & Licensing (Phase 0 — Complete)**
-  - Project renamed from `Setu` to `Spanda` and migrated from the early single-crate prototype (`watermark_system`) to the 6-crate Cargo workspace.
+  - Project renamed to `Aluvex` (previously `Setu` → `Spanda`) and migrated from the early single-crate prototype (`watermark_system`) to the 6-crate Cargo workspace.
   - Licensed under **GNU AGPL v3** (`LICENSE`).
   - Added key governance and legal/court-order operational constraints for `K_master_secret` and Layer 4 extraction.
 - **Phase 1: Core Image Processing (`wm-core`) — Complete**
@@ -358,7 +358,7 @@ Spanda is being built bottom-up in 6 phases as a 6-crate Cargo workspace (`wm-co
 ### Open Calibration & Spec Alignment Items
 
 - **Layer 3/4 `phash_original` lookup**: `WATERMARK SPEC.md` §8.4 pseudocode re-derives `spreading_seed` from `phash_approx`, which fails via HMAC avalanche if even 1 bit changes post-watermark. `wm-verify::extract_watermark_device` accepts `phash_original: Option<PHash256>` (and the `wm-verify` CLI passes `entry.phash_original` from Layer 2 or `--original-phash`).
-- **HKDF parameter alignment**: `wm-keys/src/device.rs` uses `salt = nonce` and `info = "spanda-device-key-v1" || device_id`, whereas older spec sections write `salt = device_id || nonce` and `info = "wm-device-key-v1"`. Both `wm-keygen` and `wm-verify::extract_watermark_authority` match `wm-keys/src/device.rs`.
+- **HKDF parameter alignment**: `wm-keys/src/device.rs` uses `salt = nonce` and `info = "aluvex-device-key-v1" || device_id`, whereas older spec sections write `salt = device_id || nonce` and `info = "wm-device-key-v1"`. Both `wm-keygen` and `wm-verify::extract_watermark_authority` match `wm-keys/src/device.rs`.
 - **Transport TLS (`reqwest`)**: The workspace root configures `reqwest` with `default-features = false, features = ["json"]` for portable plain-HTTP local/dev builds without OpenSSL dependencies. Enable `rustls-tls` (or `native-tls`) for HTTPS production ledger deployments.
 - **Dev master public key (`K_master_pub.const`)**: `K_master_pub.const` holds a valid 32-byte Ed25519 public key (`c95ca146d0abe8db7dd28c8823603c70318d21022f8bf6347354711932f73b0a`) generated solely so `wm-embed` and `wm-verify` build out of the box; its private key was immediately discarded. Replace it with your production HSM-backed master public key before real deployments.
 - **Empirical open parameters & JPEG Q50 calibration**: Current parameters (`default_frequency_band` = `max(24, 12%)..44%`, `M = 100`, alignment `base = 0.24`, `slope = 0.025`, `cap = 0.55`, `delta_dct = 16.0` in `wm-embed` / `24.0` in `test_image.rs`) achieved `41.4–44.4 dB` combined PSNR across smooth and sharp-edged synthetic images, `20/20` clean & Q75 detection (`p < 1e-6`), and `18/20` random keys clearing `p < 1e-6` at Q50 on rich asymmetric synthetic images (vs `5/20` on flat white-noise sinusoids where JPEG Q50 doubles 10–20% block harmonics and halves 40–50% energy). Raising Q50 detection to $\ge 99\%$ at $p < 10^{-6}$ across real photo corpora (plus tuning MIH threshold $d \le 40$) is part of Phase 6.
@@ -369,7 +369,7 @@ Spanda is being built bottom-up in 6 phases as a 6-crate Cargo workspace (`wm-co
 ## Crate Structure
 
 ```
-spanda/
+aluvex/
 ├── Cargo.toml                     # workspace root
 ├── Cargo.lock
 ├── LICENSE                        # GNU AGPL v3.0

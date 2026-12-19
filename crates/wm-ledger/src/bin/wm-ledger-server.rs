@@ -6,7 +6,7 @@ use wm_ledger::{load_key32_from_file, serve, LedgerState};
 #[derive(Parser, Debug)]
 #[command(
     name = "wm-ledger-server",
-    about = "Local HTTP mock/transparency ledger server for Spanda"
+    about = "Local HTTP mock/transparency ledger server for Aluvex"
 )]
 struct Args {
     /// Socket address to listen on (e.g. 127.0.0.1:8080)

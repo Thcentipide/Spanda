@@ -1,19 +1,27 @@
 use image::{DynamicImage, Rgb, RgbImage};
+use std::collections::HashSet;
 use wm_core::{
     chacha20_select_coefficients, compute_grid, compute_phash256, compute_spreading_seed,
     dct_8x8, extract_8x8_block, extract_grid_metadata_from_bytes, extract_tile_at,
-    extract_tile_y_channel, generate_payload, qim_decode_single, rgb_to_ycbcr, zigzag_to_rowcol,
-    PHash256, TILE_SIZE,
+    extract_tile_y_channel, generate_payload, hamming_distance, qim_decode_single, rgb_to_ycbcr,
+    zigzag_to_rowcol, PHash256, TILE_SIZE,
 };
 use wm_keys::{derive_device_key, hmac_sha256, MasterPrivateKey};
-use wm_ledger::{query_by_tile_hashes, verify_entry_signatures, LedgerClient, LedgerEntry};
+use wm_ledger::{
+    query_by_tile_hashes, verify_entry_signatures, LedgerClient, LedgerEntry,
+    DEFAULT_MAX_HAMMING_DISTANCE,
+};
 
 /// Default compiled-in master public key (`K_master_pub.const` at workspace root).
 /// Overridable at runtime via `--master-pub <path>`.
 pub const DEFAULT_MASTER_PUB: [u8; 32] = *include_bytes!("../../../K_master_pub.const");
 
-/// Batch size for grouping tile pHashes per HTTP query during Stage 1/2 searches.
+/// Batch size for grouping tile pHashes per HTTP query during Stage 0/1/2 searches.
 const QUERY_BATCH_SIZE: usize = 16;
+
+/// Maximum number of unique in-bounds tile positions inspected during Stage 0 metadata fast-path.
+/// Bounds CPU and ledger query work against crafted metadata chunks in untrusted images.
+pub const MAX_STAGE0_POSITIONS: usize = 64;
 
 /// Successful Layer 2 authentication match along with the search stage that found it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,6 +144,20 @@ pub fn rotate_image(image: &DynamicImage, angle_deg: f64) -> DynamicImage {
     DynamicImage::ImageRgb8(out)
 }
 
+/// Returns true iff at least one tile pHash in `entry` lies within `max_distance`
+/// Hamming bits of at least one queried hash in `hashes`.
+pub fn entry_matches_queried_hashes(
+    entry: &LedgerEntry,
+    hashes: &[PHash256],
+    max_distance: u32,
+) -> bool {
+    entry.tile_phashes.iter().any(|eh| {
+        hashes
+            .iter()
+            .any(|qh| hamming_distance(eh, qh) <= max_distance)
+    })
+}
+
 async fn query_and_verify_batch(
     hashes: &[PHash256],
     ledger_client: &LedgerClient,
@@ -146,7 +168,9 @@ async fn query_and_verify_batch(
     }
     if let Ok(entries) = query_by_tile_hashes(hashes, ledger_client, 5).await {
         for entry in entries {
-            if verify_entry_signatures(&entry, k_master_pub) {
+            if entry_matches_queried_hashes(&entry, hashes, DEFAULT_MAX_HAMMING_DISTANCE)
+                && verify_entry_signatures(&entry, k_master_pub)
+            {
                 return Some(entry);
             }
         }
@@ -163,22 +187,44 @@ pub async fn verify_layer2(
     ledger_client: &LedgerClient,
     opts: VerifyLayer2Options,
 ) -> Option<Layer2Match> {
-    // Stage 0: Metadata fast-path (PNG tEXt or JPEG COM).
+    // Stage 0: Bounded metadata fast-path (PNG tEXt or JPEG COM).
     if let Some(bytes) = raw_file_bytes {
         if let Some(grid_meta) = extract_grid_metadata_from_bytes(bytes) {
-            let mut tile_hashes = Vec::with_capacity(grid_meta.positions.len());
-            for &[x, y] in &grid_meta.positions {
-                if let Some(tile) = extract_tile_at(image, (x, y)) {
-                    tile_hashes.push(compute_phash256(&tile));
+            if grid_meta.tile_size == TILE_SIZE {
+                let mut seen = HashSet::new();
+                let mut batch = Vec::with_capacity(QUERY_BATCH_SIZE);
+                let mut checked = 0usize;
+                for &[x, y] in &grid_meta.positions {
+                    if checked >= MAX_STAGE0_POSITIONS {
+                        break;
+                    }
+                    if !seen.insert([x, y]) {
+                        continue;
+                    }
+                    if let Some(tile) = extract_tile_at(image, (x, y)) {
+                        checked += 1;
+                        batch.push(compute_phash256(&tile));
+                        if batch.len() >= QUERY_BATCH_SIZE {
+                            if let Some(entry) =
+                                query_and_verify_batch(&batch, ledger_client, k_master_pub).await
+                            {
+                                return Some(Layer2Match {
+                                    entry,
+                                    stage: "metadata-fast-path".to_string(),
+                                });
+                            }
+                            batch.clear();
+                        }
+                    }
                 }
-            }
-            if let Some(entry) =
-                query_and_verify_batch(&tile_hashes, ledger_client, k_master_pub).await
-            {
-                return Some(Layer2Match {
-                    entry,
-                    stage: "metadata-fast-path".to_string(),
-                });
+                if let Some(entry) =
+                    query_and_verify_batch(&batch, ledger_client, k_master_pub).await
+                {
+                    return Some(Layer2Match {
+                        entry,
+                        stage: "metadata-fast-path".to_string(),
+                    });
+                }
             }
         }
     }
@@ -324,7 +370,7 @@ pub fn extract_watermark_device(
 /// Layer 4: Authority-side extraction using `K_master_secret` and certificate metadata.
 ///
 /// Re-derives `K_device_secret` via `wm_keys::derive_device_key` (`salt = nonce`,
-/// `info = "spanda-device-key-v1" || device_id`) and runs Layer 3 extraction against
+/// `info = "aluvex-device-key-v1" || device_id`) and runs Layer 3 extraction against
 /// `ledger_entry.phash_original`.
 ///
 /// Restricted strictly to exceptional legal / court-order cases.
@@ -366,5 +412,56 @@ mod tests {
         let angles = get_rotation_candidates();
         assert_eq!(angles.len(), 24);
         assert_eq!(&angles[..4], &[0.0, 90.0, 180.0, 270.0]);
+    }
+
+    #[test]
+    fn test_entry_matches_queried_hashes_rejects_unrelated_entry() {
+        let (master_priv, _master_pub) = wm_keys::generate_master_keypair();
+        let dev_priv = wm_keys::derive_device_key(&master_priv, b"dev-test", &[1u8; 32]);
+        let dev_pub = wm_keys::derive_device_pub(&dev_priv);
+        let cert = wm_keys::generate_device_certificate(
+            &master_priv,
+            &dev_pub,
+            "Aluvex Labs",
+            b"dev-test",
+            9_999_999_999_999,
+            &[1u8; 32],
+        );
+        let entry = LedgerEntry {
+            phash_original: PHash256([0xAA; 32]),
+            phash_watermarked: PHash256([0xAA; 32]),
+            tile_phashes: vec![PHash256([0xAA; 32])],
+            tiles_x: 1,
+            tiles_y: 1,
+            original_width: 256,
+            original_height: 256,
+            timestamp_ms: 1_000,
+            device_pub_key: dev_pub.0,
+            org_name: cert.org_name.clone(),
+            device_signature: [0u8; 64],
+            authority_cert: cert,
+        };
+
+        // Exact and within d=40 match
+        assert!(entry_matches_queried_hashes(
+            &entry,
+            &[PHash256([0xAA; 32])],
+            DEFAULT_MAX_HAMMING_DISTANCE
+        ));
+        let mut near = [0xAA; 32];
+        near[0] ^= 0xFF;
+        near[1] ^= 0xFF; // 16 bit flips <= 40
+        assert!(entry_matches_queried_hashes(
+            &entry,
+            &[PHash256(near)],
+            DEFAULT_MAX_HAMMING_DISTANCE
+        ));
+
+        // Unrelated hash (256 bit flips) must be rejected
+        assert!(!entry_matches_queried_hashes(
+            &entry,
+            &[PHash256([0x55; 32])],
+            DEFAULT_MAX_HAMMING_DISTANCE
+        ));
     }
 }

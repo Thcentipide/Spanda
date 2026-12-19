@@ -90,7 +90,7 @@ fn provision_creds(
 #[tokio::test]
 async fn test_end_to_end_embed_ledger_verify_all_layers() {
     let (master_priv, master_pub) = generate_master_keypair();
-    let creds = provision_creds(&master_priv, "Spanda E2E Labs", b"e2e-dev-01");
+    let creds = provision_creds(&master_priv, "Aluvex E2E Labs", b"e2e-dev-01");
     let ledger_url = start_server(master_pub.0).await;
     let client = LedgerClient::new(&ledger_url);
 
@@ -120,7 +120,7 @@ async fn test_end_to_end_embed_ledger_verify_all_layers() {
     .await
     .expect("Stage 0 metadata fast-path failed");
     assert_eq!(m0.stage, "metadata-fast-path");
-    assert_eq!(m0.entry.org_name, "Spanda E2E Labs");
+    assert_eq!(m0.entry.org_name, "Aluvex E2E Labs");
 
     // Layer 2 Stage 1 (metadata stripped -> 8px stride search)
     let m1 = verify_layer2(

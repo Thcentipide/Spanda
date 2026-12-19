@@ -86,6 +86,7 @@ fn rejection_response(err: LedgerRejection) -> Response {
         LedgerRejection::CertificateExpired => "CertificateExpired",
         LedgerRejection::InvalidDeviceSignature => "InvalidDeviceSignature",
         LedgerRejection::DeviceKeyMismatch => "DeviceKeyMismatch",
+        LedgerRejection::OrgNameMismatch => "OrgNameMismatch",
         LedgerRejection::InvalidTileGrid => "InvalidTileGrid",
     };
     (
@@ -259,7 +260,7 @@ async fn handle_query(
     Json(QueryResponse { entries })
 }
 
-/// Builds the Axum HTTP router for the Spanda ledger server.
+/// Builds the Axum HTTP router for the Aluvex ledger server.
 pub fn build_router(state: LedgerState) -> Router {
     Router::new()
         .route("/health", get(handle_health))

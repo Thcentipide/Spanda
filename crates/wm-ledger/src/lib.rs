@@ -13,7 +13,9 @@ pub use entry::{
     verify_entry_for_acceptance, verify_entry_signatures, Layer2Result, LedgerEntry,
     LedgerRejection,
 };
-pub use merkle::{merkle_append, merkle_verify, MerkleInclusionProof, MerkleTree};
+pub use merkle::{
+    merkle_append, merkle_verify, merkle_verify_entry, MerkleInclusionProof, MerkleTree,
+};
 pub use mih::{
     build_mih_index, hamming_ball_32, mih_query, MihIndex, DEFAULT_MAX_HAMMING_DISTANCE,
 };

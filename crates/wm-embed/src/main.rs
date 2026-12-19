@@ -3,12 +3,15 @@ use std::path::PathBuf;
 use wm_embed::{
     embed_and_sign, DeviceCredentials, EmbedOptions, DEFAULT_DELTA_DCT, DEFAULT_MASTER_PUB,
 };
-use wm_ledger::{bytes_to_hex, load_key32_from_file, merkle_verify, submit_entry, LedgerClient};
+use wm_ledger::{
+    bytes_to_hex, hash_entry_cbor, load_key32_from_file, merkle_verify_entry, submit_entry,
+    LedgerClient,
+};
 
 #[derive(Parser, Debug)]
 #[command(
     name = "wm-embed",
-    about = "Embed Spanda watermarks into images and register provenance on the ledger"
+    about = "Embed Aluvex watermarks into images and register provenance on the ledger"
 )]
 struct Args {
     /// Path to input image (PNG, JPEG, etc.; minimum 256x256)
@@ -85,9 +88,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !args.skip_ledger {
         let ledger_url = args.ledger_url.as_deref().unwrap();
         let client = LedgerClient::new(ledger_url);
+        let expected_leaf = hash_entry_cbor(&out.entry)?;
         let proof = submit_entry(&out.entry, &client).await?;
-        if !merkle_verify(&proof) {
-            return Err("Ledger returned an invalid Merkle inclusion proof".into());
+        if !merkle_verify_entry(&expected_leaf, &proof) {
+            return Err("Ledger returned an invalid or mismatched Merkle inclusion proof".into());
+        }
+        let checkpoint = client.get_checkpoint().await?;
+        let leaf_idx = proof.leaf_index as usize;
+        if checkpoint.entries <= leaf_idx {
+            return Err("Ledger checkpoint does not include the submitted leaf index".into());
+        }
+        if checkpoint.entries == leaf_idx + 1 {
+            if checkpoint.root != bytes_to_hex(&proof.root) {
+                return Err("Ledger checkpoint root does not match returned Merkle proof".into());
+            }
+        } else {
+            let fetched = client.get_entry(proof.leaf_index).await?;
+            if fetched.entry != out.entry
+                || !merkle_verify_entry(&expected_leaf, &fetched.proof)
+                || bytes_to_hex(&fetched.proof.root) != checkpoint.root
+            {
+                return Err("Ledger entry fetch failed checkpoint/entry binding verification".into());
+            }
         }
         println!(
             "Ledger entry accepted: leaf_index={} root={}",

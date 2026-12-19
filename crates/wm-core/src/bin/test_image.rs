@@ -127,9 +127,9 @@ fn main() {
     let output_path: PathBuf = args
         .get(2)
         .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("spanda_watermarked_output.png"));
+        .unwrap_or_else(|| std::env::temp_dir().join("aluvex_watermarked_output.png"));
 
-    println!("--- Spanda End-to-End DSP Pipeline Test ---");
+    println!("--- Aluvex End-to-End DSP Pipeline Test ---");
     let img = if let Some(input_path) = args.get(1) {
         println!("Loading input image: {}", input_path);
         if !Path::new(input_path).exists() {

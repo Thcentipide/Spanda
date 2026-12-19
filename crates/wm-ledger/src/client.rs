@@ -59,7 +59,7 @@ pub struct RejectionBody {
     pub message: String,
 }
 
-/// Async HTTP client for submitting watermark entries and querying a Spanda ledger node.
+/// Async HTTP client for submitting watermark entries and querying an Aluvex ledger node.
 #[derive(Debug, Clone)]
 pub struct LedgerClient {
     base_url: String,
