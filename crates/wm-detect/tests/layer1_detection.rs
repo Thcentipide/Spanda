@@ -76,13 +76,14 @@ fn embed_layer1_and_layer3(
     let ref_vectors =
         generate_reference_vectors(k_master_pub, coarse_hash, DEFAULT_NUM_PROJECTIONS, band_len);
 
+    let sqrt_m = (DEFAULT_NUM_PROJECTIONS as f64).sqrt();
     for (idx, f) in (f_low..=f_high).enumerate() {
         let consensus: f64 = ref_vectors.iter().map(|r| r[idx]).sum();
         let bit_idx = idx % 256;
         let bit = (payload[bit_idx / 8] >> (7 - (bit_idx % 8))) & 1;
         let delta = (old_profile.values[f] * 0.10).max(get_perceptual_delta(f as u32));
         let offset = compute_qim_offset(k_master_pub, coarse_hash, f as u32, delta);
-        let shift = old_profile.values[f] * (0.24 + 0.025 * consensus.abs()).min(0.55);
+        let shift = old_profile.values[f] * (0.50 * consensus.abs() / sqrt_m).min(0.75);
         let quantized =
             qim_embed_aligned(old_profile.values[f], bit, delta, offset, consensus, shift).max(0.0);
         assert_eq!(qim_decode_single(quantized, delta, offset), bit);
@@ -234,8 +235,7 @@ fn test_layer1_and_layer3_combined_with_jpeg_q75_q50_survival() {
     }
     assert!(matched_bits >= 245, "Layer 3 Tile 0 matched only {}/256 bits", matched_bits);
 
-    // JPEG compression survival at Q75 (strict p < 1e-6) and Q50 (p < 1e-4;
-    // multi-key sweeps measured 18/20 clearing 1e-6 at Q50 — >=99% calibration is Phase 6).
+    // JPEG compression survival at both Q75 and Q50 (strict p < 1e-6 with M=200 matched-filter allocation).
     for quality in [75u8, 50u8] {
         let mut jpeg_buf = Vec::new();
         let mut encoder =
@@ -245,18 +245,10 @@ fn test_layer1_and_layer3_combined_with_jpeg_q75_q50_survival() {
             image::load_from_memory_with_format(&jpeg_buf, ImageFormat::Jpeg).unwrap();
 
         let res = verify_layer1(&compressed, &k_pub);
-        if quality >= 75 {
-            assert!(
-                res.detected,
-                "Layer 1 failed under JPEG Q{}: p={:.3e}",
-                quality, res.p_value
-            );
-        } else {
-            assert!(
-                res.p_value < 1e-4,
-                "Layer 1 degraded excessively under JPEG Q{}: p={:.3e}",
-                quality, res.p_value
-            );
-        }
+        assert!(
+            res.detected,
+            "Layer 1 failed under JPEG Q{}: p={:.3e}",
+            quality, res.p_value
+        );
     }
 }

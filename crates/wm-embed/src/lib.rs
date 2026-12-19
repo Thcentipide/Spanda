@@ -149,13 +149,15 @@ pub fn embed_watermark_pixels(
     let ref_vectors =
         generate_reference_vectors(k_master_pub, coarse_hash, DEFAULT_NUM_PROJECTIONS, band_len);
 
+    let sqrt_m = (DEFAULT_NUM_PROJECTIONS as f64).sqrt();
     for (idx, f) in (f_low..=f_high).enumerate() {
         let consensus: f64 = ref_vectors.iter().map(|r| r[idx]).sum();
         let bit_idx = idx % 256;
         let bit = (payload[bit_idx / 8] >> (7 - (bit_idx % 8))) & 1;
         let delta = (old_profile.values[f] * 0.10).max(get_perceptual_delta(f as u32));
         let offset = compute_qim_offset(k_master_pub, coarse_hash, f as u32, delta);
-        let shift = old_profile.values[f] * (0.24 + 0.025 * consensus.abs()).min(0.55);
+        // Matched-filter power allocation concentrates radial energy on high-consensus bins.
+        let shift = old_profile.values[f] * (0.50 * consensus.abs() / sqrt_m).min(0.75);
         new_profile.values[f] =
             qim_embed_aligned(old_profile.values[f], bit, delta, offset, consensus, shift).max(0.0);
     }
