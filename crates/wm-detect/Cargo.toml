@@ -5,5 +5,7 @@ edition = "2021"
 
 [dependencies]
 wm-core = { path = "../wm-core" }
+wm-keys = { path = "../wm-keys" }
+image = { workspace = true }
 rand = { workspace = true }
 rand_chacha = { workspace = true }

@@ -4,7 +4,9 @@ use crate::device::DevicePublicKey;
 use crate::signing::{ed25519_sign, ed25519_verify};
 
 mod signature_serde {
-    use serde::{self, Serializer, Deserializer, Deserialize};
+    use serde::de::{self, SeqAccess, Visitor};
+    use serde::{self, Deserializer, Serializer};
+    use std::fmt;
 
     pub fn serialize<S>(bytes: &[u8; 64], serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -17,14 +19,46 @@ mod signature_serde {
     where
         D: Deserializer<'de>,
     {
-        let v = Vec::<u8>::deserialize(deserializer)?;
-        if v.len() == 64 {
-            let mut arr = [0u8; 64];
-            arr.copy_from_slice(&v);
-            Ok(arr)
-        } else {
-            Err(serde::de::Error::custom("Expected signature array of length 64"))
+        struct SigVisitor;
+
+        impl<'de> Visitor<'de> for SigVisitor {
+            type Value = [u8; 64];
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a 64-byte Ed25519 signature")
+            }
+
+            fn visit_bytes<E>(self, v: &[u8]) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                v.try_into()
+                    .map_err(|_| E::custom(format!("Expected signature of length 64, got {}", v.len())))
+            }
+
+            fn visit_byte_buf<E>(self, v: Vec<u8>) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                self.visit_bytes(&v)
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let mut arr = [0u8; 64];
+                for (i, slot) in arr.iter_mut().enumerate() {
+                    *slot = seq
+                        .next_element()?
+                        .ok_or_else(|| de::Error::invalid_length(i, &self))?;
+                }
+                Ok(arr)
+            }
         }
+
+        // Works cleanly for both binary CBOR byte strings and JSON integer arrays.
+        deserializer.deserialize_any(SigVisitor)
     }
 }
 
@@ -119,7 +153,7 @@ mod tests {
         let cert = generate_device_certificate(
             &k_master_priv,
             &k_device_pub,
-            "Spanda Labs",
+            "Aluvex Labs",
             device_id,
             expiry,
             &nonce,

@@ -1,13 +1,16 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
+use image::{DynamicImage, Rgb, RgbImage};
+use rand::{Rng, SeedableRng};
+use rand_chacha::ChaCha20Rng;
 use wm_core::{
     rgb_to_ycbcr, ycbcr_to_rgb, compute_grid, extract_tile_y_channel,
     write_tile_y_channel, compute_2d_dft, compute_2d_idft, dft_to_polar, polar_to_dft,
-    compute_radial_profile, reconstruct_polar_magnitude, qim_embed, qim_decode_single,
-    compute_phash256, hamming_distance, embed_grid_metadata, extract_grid_metadata,
-    compute_spreading_seed, generate_payload, chacha20_select_coefficients,
+    compute_radial_profile, reconstruct_polar_magnitude, qim_embed, qim_embed_aligned,
+    qim_decode_single, compute_phash256, hamming_distance, embed_grid_metadata,
+    extract_grid_metadata, compute_spreading_seed, generate_payload, chacha20_select_coefficients,
     dct_8x8, idct_8x8, extract_8x8_block, write_8x8_block, zigzag_to_rowcol,
     get_perceptual_delta, compute_qim_offset, GridMetadata, TILE_SIZE
 };
@@ -21,28 +24,58 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
     result.into_bytes().into()
 }
 
-/// Helper function to compute 64-bit coarse visual hash (simulating Layer 1 component)
+/// Helper function to compute 64-bit coarse visual hash using 8x8 grayscale cell averages.
 pub fn compute_coarse_hash(image: &image::DynamicImage) -> u64 {
     let gray = image.to_luma8();
-    // 8x8 nearest neighbor downsample
-    let small = image::imageops::resize(&gray, 8, 8, image::imageops::FilterType::Nearest);
-    let mut sum = 0.0;
-    let mut pixels = vec![0.0; 64];
-    for y in 0..8 {
-        for x in 0..8 {
-            let px = small.get_pixel(x, y)[0] as f64;
-            pixels[(y * 8 + x) as usize] = px;
-            sum += px;
+    let (w, h) = (gray.width(), gray.height());
+    let mut cells = [0.0f64; 64];
+    for by in 0..8 {
+        let y0 = by * h / 8;
+        let y1 = ((by + 1) * h / 8).max(y0 + 1);
+        for bx in 0..8 {
+            let x0 = bx * w / 8;
+            let x1 = ((bx + 1) * w / 8).max(x0 + 1);
+            let mut sum = 0.0;
+            let mut cnt = 0usize;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    sum += gray.get_pixel(x, y)[0] as f64;
+                    cnt += 1;
+                }
+            }
+            cells[(by * 8 + bx) as usize] = sum / cnt as f64;
         }
     }
-    let mean = sum / 64.0;
+    let mean = cells.iter().sum::<f64>() / 64.0;
     let mut hash = 0u64;
-    for (i, &px) in pixels.iter().enumerate() {
+    for (i, &px) in cells.iter().enumerate() {
         if px > mean {
             hash |= 1u64 << (63 - i);
         }
     }
     hash
+}
+
+fn generate_synthetic_test_image(w: u32, h: u32) -> DynamicImage {
+    let mut img = RgbImage::new(w, h);
+    let mut rng = ChaCha20Rng::seed_from_u64(0x5E70);
+    for (x, y, px) in img.enumerate_pixels_mut() {
+        let xf = x as f64 / w as f64;
+        let yf = y as f64 / h as f64;
+        let noise: f64 = rng.gen_range(-4.0..4.0);
+        let v = (128.0
+            + 40.0 * (xf * 6.283 * 3.0).sin() * (yf * 6.283 * 2.0).cos()
+            + 30.0 * ((xf + yf) * 6.283 * 7.0).sin()
+            + 20.0 * (xf * 6.283 * 19.0).cos()
+            + noise)
+            .clamp(0.0, 255.0) as u8;
+        *px = Rgb([
+            v,
+            ((v as i16 + 15).clamp(0, 255)) as u8,
+            ((v as i16 - 10).clamp(0, 255)) as u8,
+        ]);
+    }
+    DynamicImage::ImageRgb8(img)
 }
 
 /// Embeds the payload inside tiles using the block DCT-domain QIM.
@@ -90,18 +123,24 @@ pub fn embed_payload_in_tiles(
 }
 
 fn main() {
-    let input_path = "/Users/ranikumari/.gemini/antigravity/brain/7469a49e-3cbf-4ed2-a8ec-ff9d096f2321/media__1783114100740.jpg";
-    let output_path = "/Users/ranikumari/.gemini/antigravity/brain/7469a49e-3cbf-4ed2-a8ec-ff9d096f2321/watermarked_output.png";
+    let args: Vec<String> = std::env::args().collect();
+    let output_path: PathBuf = args
+        .get(2)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("aluvex_watermarked_output.png"));
 
-    println!("--- AI Image Watermarking System End-to-End DSP Pipeline Test ---");
-    println!("Loading input image: {}", input_path);
-
-    if !Path::new(input_path).exists() {
-        eprintln!("Error: Input image not found!");
-        return;
-    }
-
-    let img = image::open(input_path).expect("Failed to open input image");
+    println!("--- Aluvex End-to-End DSP Pipeline Test ---");
+    let img = if let Some(input_path) = args.get(1) {
+        println!("Loading input image: {}", input_path);
+        if !Path::new(input_path).exists() {
+            eprintln!("Error: Input image not found: {}", input_path);
+            std::process::exit(1);
+        }
+        image::open(input_path).expect("Failed to open input image")
+    } else {
+        println!("No input path provided; generating 512x512 synthetic test image.");
+        generate_synthetic_test_image(512, 512)
+    };
     let (width, height) = (img.width(), img.height());
     println!("Image Dimensions: {} x {}", width, height);
 
@@ -143,15 +182,34 @@ fn main() {
     let mut new_profile = old_profile.clone();
     let coarse_hash = compute_coarse_hash(&img);
 
-    let f_low = 20usize;
-    let f_high = f_low + 255; // 256 bins
+    let bins = old_profile.values.len();
+    let f_low = (bins * 12 / 100).max(24).min(bins.saturating_sub(6));
+    let f_high = (bins * 44 / 100).max(f_low + 85).min(bins.saturating_sub(5));
+    let band_len = f_high - f_low + 1;
 
-    for f in f_low..=f_high {
-        let bit_idx = f - f_low;
+    // Generate public reference directions matching Layer 1 detector
+    let mut consensus = vec![0.0f64; band_len];
+    for j in 0..100u32 {
+        let mut seed_data = Vec::with_capacity(12);
+        seed_data.extend_from_slice(&coarse_hash.to_le_bytes());
+        seed_data.extend_from_slice(&j.to_le_bytes());
+        let seed = hmac_sha256(&k_master_pub, &seed_data);
+        let mut rng = ChaCha20Rng::from_seed(seed);
+        for val in consensus.iter_mut() {
+            let r_val = if rng.gen::<f64>() < 0.5 { -1.0 } else { 1.0 };
+            *val += r_val;
+        }
+    }
+
+    for (idx, f) in (f_low..=f_high).enumerate() {
+        let bit_idx = idx % 256;
         let bit = (payload[bit_idx / 8] >> (7 - (bit_idx % 8))) & 1;
-        let delta = get_perceptual_delta(f as u32);
+        let delta = (old_profile.values[f] * 0.10).max(get_perceptual_delta(f as u32));
         let offset = compute_qim_offset(&k_master_pub, coarse_hash, f as u32, delta);
-        new_profile.values[f] = qim_embed(old_profile.values[f], bit, delta, offset);
+        let shift = old_profile.values[f] * (0.24 + 0.025 * consensus[idx].abs()).min(0.55);
+        new_profile.values[f] =
+            qim_embed_aligned(old_profile.values[f], bit, delta, offset, consensus[idx], shift)
+                .max(0.0);
     }
 
     let l1_start = Instant::now();
@@ -173,10 +231,10 @@ fn main() {
     println!("Layer 3 DCT Watermark embedding + RGB conversion: {:.2?}", l3_duration);
 
     // Save watermarked image to disk
-    wm_img.save(output_path).expect("Failed to save watermarked image");
-    println!("Saved watermarked image to: {}", output_path);
+    wm_img.save(&output_path).expect("Failed to save watermarked image");
+    println!("Saved watermarked image to: {}", output_path.display());
 
-    // 5. Embed metadata into the PNG file
+    // 5. Embed metadata into the output image file
     let mut positions = Vec::new();
     for ty in 0..grid.tiles_y {
         for tx in 0..grid.tiles_x {
@@ -189,12 +247,11 @@ fn main() {
         tile_size: TILE_SIZE,
         positions: positions.clone(),
     };
-    let output_path_obj = Path::new(output_path);
-    embed_grid_metadata(output_path_obj, &grid_meta).expect("Failed to embed grid metadata");
+    embed_grid_metadata(&output_path, &grid_meta).expect("Failed to embed grid metadata");
     println!("Successfully embedded grid metadata in image file!");
 
     // 6. Verify grid metadata extraction
-    let ext_metadata = extract_grid_metadata(output_path_obj).expect("Failed to extract grid metadata");
+    let ext_metadata = extract_grid_metadata(&output_path).expect("Failed to extract grid metadata");
     println!("Successfully verified grid metadata extraction from saved file! Total tiles: {}", ext_metadata.positions.len());
 
     // 7. Verification / Decoding of payload (Layer 3 simulation)

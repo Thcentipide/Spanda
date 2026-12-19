@@ -13,10 +13,13 @@ pub use phash::{compute_phash256, PHash256, hamming_distance};
 pub use dft::{compute_2d_dft, compute_2d_idft, DftImage};
 pub use polar::{dft_to_polar, polar_to_dft, PolarDftImage};
 pub use radial::{compute_radial_profile, reconstruct_polar_magnitude, RadialProfile};
-pub use qim::{qim_embed, qim_decode_single, compute_qim_offset, get_perceptual_delta};
+pub use qim::{
+    qim_embed, qim_embed_aligned, qim_decode_single, compute_qim_offset, get_perceptual_delta,
+};
 pub use tiles::{
     compute_grid, extract_tile_at, extract_tile_y_channel, write_tile_y_channel,
-    Grid, GridMetadata, embed_grid_metadata, extract_grid_metadata, TILE_SIZE
+    Grid, GridMetadata, embed_grid_metadata, extract_grid_metadata,
+    embed_grid_metadata_in_bytes, extract_grid_metadata_from_bytes, TILE_SIZE,
 };
 pub use spreading::{compute_spreading_seed, generate_payload, chacha20_select_coefficients};
 pub use dct::{
