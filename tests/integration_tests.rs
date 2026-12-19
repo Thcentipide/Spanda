@@ -123,7 +123,7 @@ async fn test_happy_path_1024x1024_all_layers() {
     let (master_priv, master_pub) = generate_master_keypair();
     let creds = provision_device(
         &master_priv,
-        "Spanda Integration Labs",
+        "Aluvex Integration Labs",
         b"int-dev-1024",
         [11u8; 32],
         now_ms() + 3_600_000,
@@ -162,7 +162,7 @@ async fn test_happy_path_1024x1024_all_layers() {
     .await
     .expect("Stage 0 metadata fast-path failed");
     assert_eq!(m0.stage, "metadata-fast-path");
-    assert_eq!(m0.entry.org_name, "Spanda Integration Labs");
+    assert_eq!(m0.entry.org_name, "Aluvex Integration Labs");
 
     // Layer 2 Stage 1: metadata stripped -> 8px stride search
     let m1 = verify_layer2(
@@ -284,15 +284,29 @@ async fn test_framing_attack_prevention() {
         other => panic!("Expected DeviceKeyMismatch, got {:?}", other),
     }
 
-    // (d) Valid cert + matching key, invalid device signature
+    // (d) Valid cert + matching key + matching org_name, invalid device signature
     let mut bad_sig = mismatch.clone();
     bad_sig.device_pub_key = valid_creds.device_pub;
+    bad_sig.org_name = valid_creds.authority_cert.org_name.clone();
     bad_sig.device_signature = [0x5Au8; 64];
     match submit_entry(&bad_sig, &client).await {
         Err(LedgerError::Rejected { reason, .. }) => {
             assert_eq!(reason, "InvalidDeviceSignature");
         }
         other => panic!("Expected InvalidDeviceSignature, got {:?}", other),
+    }
+
+    // (e) Valid cert + matching key + valid device signature, spoofed entry.org_name
+    let mut spoof_org = mismatch.clone();
+    spoof_org.device_pub_key = valid_creds.device_pub;
+    spoof_org.org_name = "Impersonated Org".to_string();
+    spoof_org.device_signature =
+        ed25519_sign(&valid_creds.device_secret, &spoof_org.to_signing_bytes());
+    match submit_entry(&spoof_org, &client).await {
+        Err(LedgerError::Rejected { reason, .. }) => {
+            assert_eq!(reason, "OrgNameMismatch");
+        }
+        other => panic!("Expected OrgNameMismatch, got {:?}", other),
     }
 
     // Clean image must remain absent from the ledger (CANNOT VERIFY)
