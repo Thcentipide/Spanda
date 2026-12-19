@@ -129,6 +129,12 @@ pub fn merkle_verify(proof: &MerkleInclusionProof) -> bool {
     proof.verify()
 }
 
+/// Verifies that `proof` binds the exact expected `entry_hash` (`SHA256(CBOR(entry))`)
+/// to `proof.root` via `proof.path`.
+pub fn merkle_verify_entry(entry_hash: &[u8; 32], proof: &MerkleInclusionProof) -> bool {
+    proof.leaf_hash == *entry_hash && proof.verify()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,5 +165,10 @@ mod tests {
         let mut tampered_path = tree.proof(3).unwrap();
         tampered_path.path[0].0[0] ^= 1;
         assert!(!merkle_verify(&tampered_path));
+
+        // Proof bound to leaf 3 must match leaf 3's hash and reject leaf 4's hash
+        let p3 = tree.proof(3).unwrap();
+        assert!(merkle_verify_entry(&[4u8; 32], &p3));
+        assert!(!merkle_verify_entry(&[5u8; 32], &p3));
     }
 }

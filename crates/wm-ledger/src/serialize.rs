@@ -90,7 +90,7 @@ mod tests {
         let cert = generate_device_certificate(
             &master_priv,
             &dev_pub,
-            "Spanda",
+            "Aluvex",
             b"dev-1",
             9_999_999_999_999,
             &[7u8; 32],
@@ -105,7 +105,7 @@ mod tests {
             original_height: 256,
             timestamp_ms: 1_700_000_000_000,
             device_pub_key: dev_pub.0,
-            org_name: "Spanda".to_string(),
+            org_name: "Aluvex".to_string(),
             device_signature: [0u8; 64],
             authority_cert: cert,
         };

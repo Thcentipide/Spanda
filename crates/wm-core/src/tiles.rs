@@ -7,6 +7,12 @@ use std::path::Path;
 
 pub const TILE_SIZE: u32 = 256;
 
+/// Maximum JSON byte length accepted when parsing `wm_grid_metadata` from an untrusted image.
+pub const MAX_METADATA_JSON_BYTES: usize = 64 * 1024;
+
+/// Maximum number of tile coordinates accepted when parsing `wm_grid_metadata` from an untrusted image.
+pub const MAX_METADATA_POSITIONS: usize = 4096;
+
 /// Represents the tile grid configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grid {
@@ -169,9 +175,12 @@ fn embed_grid_metadata_png_bytes(
             bytes[cursor + 3],
         ]) as usize;
         let chunk_t = &bytes[cursor + 4..cursor + 8];
-        let total_chunk_len = 12 + len;
+        let total_chunk_len = match 12usize.checked_add(len) {
+            Some(n) => n,
+            None => break,
+        };
 
-        if cursor + total_chunk_len > bytes.len() {
+        if cursor.checked_add(total_chunk_len).map_or(true, |end| end > bytes.len()) {
             break;
         }
 
@@ -197,6 +206,23 @@ fn embed_grid_metadata_png_bytes(
     Ok(new_bytes)
 }
 
+fn parse_grid_metadata(json_bytes: &[u8]) -> Option<GridMetadata> {
+    if json_bytes.len() > MAX_METADATA_JSON_BYTES {
+        return None;
+    }
+    let json_str = std::str::from_utf8(json_bytes).ok()?;
+    let grid_meta = serde_json::from_str::<GridMetadata>(json_str).ok()?;
+    if grid_meta.tile_size != TILE_SIZE
+        || grid_meta.tiles_x == 0
+        || grid_meta.tiles_y == 0
+        || grid_meta.positions.is_empty()
+        || grid_meta.positions.len() > MAX_METADATA_POSITIONS
+    {
+        return None;
+    }
+    Some(grid_meta)
+}
+
 fn extract_grid_metadata_png_bytes(bytes: &[u8]) -> Option<GridMetadata> {
     if bytes.len() < 8 || bytes[0..8] != PNG_SIG {
         return None;
@@ -211,19 +237,17 @@ fn extract_grid_metadata_png_bytes(bytes: &[u8]) -> Option<GridMetadata> {
             bytes[cursor + 3],
         ]) as usize;
         let chunk_t = &bytes[cursor + 4..cursor + 8];
-        let total_chunk_len = 12 + len;
+        let total_chunk_len = 12usize.checked_add(len)?;
 
-        if cursor + total_chunk_len > bytes.len() {
+        if cursor.checked_add(total_chunk_len)? > bytes.len() {
             break;
         }
 
         if chunk_t == b"tEXt" {
             let data = &bytes[cursor + 8..cursor + 8 + len];
             if let Some(json_bytes) = data.strip_prefix(PNG_META_PREFIX) {
-                if let Ok(json_str) = std::str::from_utf8(json_bytes) {
-                    if let Ok(grid_meta) = serde_json::from_str::<GridMetadata>(json_str) {
-                        return Some(grid_meta);
-                    }
+                if let Some(grid_meta) = parse_grid_metadata(json_bytes) {
+                    return Some(grid_meta);
                 }
             }
         }
@@ -349,10 +373,8 @@ fn extract_grid_metadata_jpeg_bytes(bytes: &[u8]) -> Option<GridMetadata> {
         if marker == 0xFE {
             let payload = &bytes[pos + 2..pos + len];
             if let Some(json_bytes) = payload.strip_prefix(JPEG_META_PREFIX) {
-                if let Ok(json_str) = std::str::from_utf8(json_bytes) {
-                    if let Ok(meta) = serde_json::from_str::<GridMetadata>(json_str) {
-                        return Some(meta);
-                    }
+                if let Some(meta) = parse_grid_metadata(json_bytes) {
+                    return Some(meta);
                 }
             }
         }
@@ -457,7 +479,7 @@ mod tests {
             0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130 // IEND
         ];
         
-        let temp_path = std::env::temp_dir().join("spanda_test_metadata_embed.png");
+        let temp_path = std::env::temp_dir().join("aluvex_test_metadata_embed.png");
         {
             let mut file = File::create(&temp_path).unwrap();
             file.write_all(&dummy_png_bytes).unwrap();
@@ -490,7 +512,7 @@ mod tests {
         let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg_bytes, 85);
         encoder.encode_image(&img).unwrap();
 
-        let temp_path = std::env::temp_dir().join("spanda_test_metadata_embed.jpg");
+        let temp_path = std::env::temp_dir().join("aluvex_test_metadata_embed.jpg");
         std::fs::write(&temp_path, &jpeg_bytes).unwrap();
 
         embed_grid_metadata(&temp_path, &grid_meta).unwrap();
@@ -503,5 +525,26 @@ mod tests {
         assert_eq!(decoded.height(), 16);
 
         std::fs::remove_file(&temp_path).ok();
+    }
+
+    #[test]
+    fn test_metadata_bounds_rejected() {
+        let oversized = GridMetadata {
+            tiles_x: 1,
+            tiles_y: 1,
+            tile_size: TILE_SIZE,
+            positions: vec![[0, 0]; MAX_METADATA_POSITIONS + 1],
+        };
+        let json = serde_json::to_vec(&oversized).unwrap();
+        assert!(parse_grid_metadata(&json).is_none());
+
+        let wrong_tile_size = GridMetadata {
+            tiles_x: 1,
+            tiles_y: 1,
+            tile_size: 128,
+            positions: vec![[0, 0]],
+        };
+        let json = serde_json::to_vec(&wrong_tile_size).unwrap();
+        assert!(parse_grid_metadata(&json).is_none());
     }
 }

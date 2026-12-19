@@ -12,7 +12,7 @@ use wm_ledger::{bytes_to_hex, load_key32_from_file};
 #[derive(Parser, Debug)]
 #[command(
     name = "wm-keygen",
-    about = "Generate Spanda master keypairs and provision device credentials"
+    about = "Generate Aluvex master keypairs and provision device credentials"
 )]
 struct Args {
     #[command(subcommand)]

@@ -10,7 +10,7 @@ use wm_verify::{
 #[derive(Parser, Debug)]
 #[command(
     name = "wm-verify",
-    about = "Verify Spanda watermarks (Layer 1 public detection, Layer 2 ledger auth, optional Layer 3 extraction)"
+    about = "Verify Aluvex watermarks (Layer 1 public detection, Layer 2 ledger auth, optional Layer 3 extraction)"
 )]
 struct Args {
     /// Path to suspect image

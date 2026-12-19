@@ -156,6 +156,8 @@ pub enum LedgerRejection {
     InvalidDeviceSignature,
     #[error("entry device_pub_key does not match certificate device_pub")]
     DeviceKeyMismatch,
+    #[error("entry org_name does not match certificate org_name")]
+    OrgNameMismatch,
     #[error("entry tile_phashes length does not match tiles_x * tiles_y")]
     InvalidTileGrid,
 }
@@ -184,9 +186,12 @@ pub fn verify_entry_for_acceptance(
         return Err(LedgerRejection::CertificateExpired);
     }
 
-    // 3. Verify device_pub_key in entry matches certificate.
+    // 3. Verify device_pub_key and org_name in entry match the master-signed certificate.
     if entry.device_pub_key != entry.authority_cert.device_pub {
         return Err(LedgerRejection::DeviceKeyMismatch);
+    }
+    if entry.org_name != entry.authority_cert.org_name {
+        return Err(LedgerRejection::OrgNameMismatch);
     }
 
     // 4. Verify tile grid consistency.
@@ -223,6 +228,9 @@ pub fn verify_entry_signatures(entry: &LedgerEntry, k_master_pub: &[u8; 32]) -> 
     if entry.device_pub_key != entry.authority_cert.device_pub {
         return false;
     }
+    if entry.org_name != entry.authority_cert.org_name {
+        return false;
+    }
     if entry.timestamp_ms > entry.authority_cert.expiry_ms {
         return false;
     }
@@ -250,7 +258,7 @@ mod tests {
         let cert = generate_device_certificate(
             &master_priv,
             &dev_pub,
-            "Spanda Labs",
+            "Aluvex Labs",
             device_id,
             expiry_ms,
             &nonce,
@@ -312,6 +320,15 @@ mod tests {
             verify_entry_for_acceptance(&mismatch, &k_pub, 1_500_000),
             Err(LedgerRejection::DeviceKeyMismatch)
         );
+
+        // Organization name mismatch (even if re-signed by the valid device key)
+        let mut org_mismatch = entry.clone();
+        org_mismatch.org_name = "Other Org".to_string();
+        assert_eq!(
+            verify_entry_for_acceptance(&org_mismatch, &k_pub, 1_500_000),
+            Err(LedgerRejection::OrgNameMismatch)
+        );
+        assert!(!verify_entry_signatures(&org_mismatch, &k_pub));
 
         // Invalid device signature
         let mut bad_sig = entry.clone();

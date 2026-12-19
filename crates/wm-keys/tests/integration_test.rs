@@ -26,7 +26,7 @@ fn test_end_to_end_key_provisioning_and_verification() {
     let cert = generate_device_certificate(
         &k_master_priv,
         &k_device_pub,
-        "Spanda Hardware Division",
+        "Aluvex Hardware Division",
         device_id,
         expiry_time_ms,
         &registration_nonce

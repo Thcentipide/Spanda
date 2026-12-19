@@ -153,7 +153,7 @@ mod tests {
         let cert = generate_device_certificate(
             &k_master_priv,
             &k_device_pub,
-            "Spanda Labs",
+            "Aluvex Labs",
             device_id,
             expiry,
             &nonce,
